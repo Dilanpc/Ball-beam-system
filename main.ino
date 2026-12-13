@@ -8,6 +8,7 @@
 
 int getData();
 void checkCmd();
+void checkIn();
 
 // Crear Servo
 Servo miServo;
@@ -15,6 +16,13 @@ const int pinServo = 18;
 
 // Crear objeto del sensor
 Adafruit_VL53L0X sensor = Adafruit_VL53L0X();
+
+
+
+// Input con ky-040
+const int pinSW = 5;
+const int pinDT = 17;
+const int pinCLK = 16;
 
 
 // Controladores
@@ -41,6 +49,12 @@ void setup() {
   miServo.setPeriodHertz(50);
   miServo.attach(pinServo, 500, 2400);
   Serial.println("Servo iniciado");
+
+  // Configurar ky-040
+  pinMode(pinSW, INPUT);
+  pinMode(pinDT, INPUT);
+  pinMode(pinCLK, INPUT);
+  pinMode(2, OUTPUT);
 }
 
 bool print = true;
@@ -50,8 +64,8 @@ bool print = true;
 bool stop = false;
 int T_extra = 1;
 
-long int current = 10;
-long int prev = 10;
+long int currentTime = 10;
+long int prevTime = 10;
 int deltatime = 10;
 
 int ref = 200;
@@ -60,6 +74,7 @@ float e = 0;
 
 
 int angle = 90;
+int offset = 0;
 
 
 void loop() {
@@ -73,26 +88,10 @@ void loop() {
   e = ref - y;
 
   //angle = pid.calc(e, T);
-  angle = ctr.calc(e, deltatime);
+  angle = ctr.calc(e, deltatime) + offset;
 
 
   miServo.write(angle);
-
-  if (false) {// Prints
-    Serial.print(e); // 1
-    Serial.print('\t');
-    Serial.print(pid.e_p); // 2
-    Serial.print('\t');
-    Serial.print(pid.e_i); // 3
-    Serial.print('\t');
-    Serial.print(pid.e_d); // 4
-    Serial.print('\t');
-    Serial.print(y); // 5
-    Serial.print('\t');
-    Serial.print(ref); // 6
-    Serial.print('\t');
-    Serial.println(angle); // 7
-  }
 
   if (print) {
     Serial.print(e); // 1
@@ -113,11 +112,12 @@ void loop() {
   }
 
   checkCmd();
+  checkIn();
 
 
-  current = millis();
-  deltatime = current - prev;
-  prev = current;
+  currentTime = millis();
+  deltatime = currentTime - prevTime;
+  prevTime = currentTime;
   delay(T_extra);
 }
 
@@ -173,6 +173,10 @@ void checkCmd() {
       Serial.println(ctr.ki);
       Serial.print("Kd = ");
       Serial.println(ctr.kd);
+      Serial.print("y = ");
+      Serial.println(y);
+      Serial.print("r = ");
+      Serial.println(ref);
       return;
     }
     else if (entry == "print") {
@@ -182,6 +186,10 @@ void checkCmd() {
     else if (entry == "deltatime") {
       Serial.print("Deltatime: ");
       Serial.println(deltatime);
+      return;
+    }
+    else if (entry == "rst") {
+      ctr.rst();
       return;
     }
 
@@ -198,23 +206,14 @@ void checkCmd() {
     arg = entry.substring(separador + 1).toInt();
 
     // Ejecutar comando
-    if (command == "cp") {
+    if (command == "p") {
       ctr.kp = arg;
     }
-    else if (command == "ci") {
+    else if (command == "i") {
       ctr.ki = arg;
     }
-    else if (command == "cd") {
-      ctr.kd = arg;
-    }
-    else if (command == "p") {
-      pid.kp = arg;
-    }
-    else if (command == "i") {
-      pid.ki = arg;
-    }
     else if (command == "d") {
-      pid.kd = arg;
+      ctr.kd = arg;
     }
     else if (command == "r") {
       ref = arg;
@@ -223,11 +222,71 @@ void checkCmd() {
     else if (command == "t") {
       T_extra = arg;
     }
+    else if (command == "lineal") {
+      ctr.set_linearize = arg;
+    }
+    else if (command == "angle") {
+      angle = arg;
+      miServo.write(angle);
+    }
+    else if (command == "offset") {
+      offset = arg;
+    }
     else {
       Serial.println("Comando desconocido: ");
       Serial.println(entry);
     }
   }
+}
+
+
+void checkIn() {
+  bool sw = digitalRead(pinSW);
+  static bool prevSW = 1;
+
+  if (!sw && prevSW) {
+    prevSW = 0;
+    digitalWrite(2, HIGH); // LED indicador
+    bool available = true; // Evita sumar varias veces con 1 solo input
+    bool clk = digitalRead(pinCLK);
+    bool dt = digitalRead(pinDT);
+    bool prev = clk;
+
+    while (!prevSW || sw) {
+      
+      if (available && (clk != dt)) {
+        if ((!clk && dt && prev) || (clk && !dt && !prev)) {
+          ref += 1;
+        } else {
+          ref -= 1;
+        }
+    
+        available = false;
+        Serial.println(ref);
+      }
+      else if (clk == dt) {
+        available = true;
+      }
+        
+      prev = clk;
+      clk = digitalRead(pinCLK);
+      dt = digitalRead(pinDT);
+
+
+      prevSW = sw;
+      sw = digitalRead(pinSW);
+      delay (1);
+    }
+    digitalWrite(2, LOW); // Apagar LED
+
+    // Ignorar todo el tiempo transcurrido
+    // -10 para evitar deltatime = 0
+    prevTime = millis()-10; 
+  }
+
+  prevSW = sw;
+
+
 }
 
 

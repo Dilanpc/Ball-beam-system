@@ -28,6 +28,8 @@ public:
   double e_d = 0;
   double aux;
 
+  bool set_linearize = true;
+
   Controller() {};
 
   double linearize(double h) {
@@ -72,13 +74,9 @@ public:
 
   double calc(float e, int T) {
     static const float MIN_ERROR = 5;
-    static const float MIN_D_ERROR = 0.03;
+    static const float MIN_D_ERROR = 0.04;
     static float last_e = 0;
     static double last_delta_e = 0;
-
-
-    
-
 
     // Evita acumar error cuando es muy pequeno
     if (e <= MIN_ERROR && e >= -MIN_ERROR) e = 0;
@@ -91,18 +89,24 @@ public:
     static const float alpha = 0.7;
     delta_e = alpha * last_delta_e + (1 - alpha) * delta_e;
     last_delta_e = delta_e;
+    last_e = e;
 
     e_p = kp * e / 1'000.0;
     e_i += T * ki * e / 100'000.0;
     e_d = kd * delta_e / 1.0;
-    h = - (e_p
-      + e_i
-      + e_d)
-      / 1000; // Para solo manejar valores pequenos hasta el final
 
-    last_e = e;
+    if (set_linearize) {
+      h = - (e_p
+        + e_i
+        + e_d)
+        / 1000; // Para solo manejar valores pequenos hasta el final
+      return linearize(h);
+    }
+    else {
+      return constrain(90 - (e_p + e_i + e_d), 0, 180);
+    }
 
-    return linearize(h);
+
   }
 
 
